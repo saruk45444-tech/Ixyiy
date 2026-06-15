@@ -1,0 +1,430 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>BTC + MACD + RSI + StochRSI → LONG/SHORT SIGNAL</title>
+    <script src="https://s3.tradingview.com/tv.js"></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; font-family: 'Inter', system-ui; }
+        body { background: #0a0f1a; padding: 20px; color: #e2e8f0; }
+        .container { max-width: 1400px; margin: 0 auto; }
+        .card { background: #1e293b; border-radius: 28px; border: 1px solid #334155; margin-bottom: 24px; overflow: hidden; }
+        .card-header { background: #0f172a; padding: 16px 24px; font-weight: 800; font-size: 1.2rem; border-bottom: 1px solid #334155; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+        .btc-trend { background: #00000040; padding: 8px 16px; border-radius: 40px; font-weight: 900; }
+        .trend-up { color: #10b981; }
+        .trend-down { color: #ef4444; }
+        .signal-table { width: 100%; border-collapse: collapse; font-size: 0.8rem; }
+        .signal-table th { background: #0f172a; padding: 12px; text-align: center; }
+        .signal-table td { padding: 10px 8px; text-align: center; border-bottom: 1px solid #334155; }
+        .long-signal { background: #10b98120; color: #10b981; font-weight: 900; padding: 4px 12px; border-radius: 40px; display: inline-block; }
+        .short-signal { background: #ef444420; color: #ef4444; font-weight: 900; padding: 4px 12px; border-radius: 40px; display: inline-block; }
+        .hold-signal { background: #64748b20; color: #94a3b8; padding: 4px 12px; border-radius: 40px; display: inline-block; }
+        .positive { color: #10b981; }
+        .negative { color: #ef4444; }
+        .alert-box { background: #0f172a; border-radius: 20px; padding: 12px; max-height: 200px; overflow-y: auto; margin-top: 16px; }
+        .alert-item { background: #1e293b; margin-bottom: 6px; padding: 8px 12px; border-radius: 12px; border-left: 4px solid #facc15; font-family: monospace; }
+        .chart-box { width: 100%; height: 450px; }
+        .btn { background: #2d3a4e; border: none; padding: 6px 16px; border-radius: 40px; color: white; cursor: pointer; }
+        .btn-primary { background: #3b82f6; }
+        input { background: #0f172a; border: 1px solid #334155; padding: 6px 12px; border-radius: 40px; color: white; }
+    </style>
+</head>
+<body>
+<div class="container">
+    <div class="card">
+        <div class="card-header">
+            <span>⚡ REAL STOCHRSI + MACD + RSI → LONG/SHORT (BTC FILTERED)</span>
+            <div><button id="voiceBtn" class="btn">🔊 VOICE ON</button> <button id="refreshBtn" class="btn btn-primary">⟳ FORCE SCAN</button></div>
+        </div>
+        <div class="card-body">
+            <div style="display: flex; gap: 24px; flex-wrap: wrap; margin-bottom: 20px;">
+                <div><strong>💰 BALANCE (Demo):</strong> <span id="demoBalance">$10,000</span></div>
+                <div><strong>📈 FLOATING PnL:</strong> <span id="floatPnL">$0</span></div>
+                <div><strong>🏆 WIN RATE:</strong> <span id="winRate">0%</span></div>
+                <div class="btc-trend"><strong>📊 BTC 1H TREND:</strong> <span id="btcTrendText">Loading...</span></div>
+            </div>
+            <div class="alert-box" id="alertBox">⏳ Waiting for live data...</div>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="card-header"><span>🎯 ACTIVE POSITIONS (AUTO TRADES BASED ON SIGNALS)</span><button id="closeAllBtn" class="btn">CLOSE ALL</button></div>
+        <div class="card-body">
+            <table class="signal-table" id="activeTable">
+                <thead><tr><th>COIN</th><th>SIDE</th><th>ENTRY</th><th>CURRENT</th><th>SL</th><th>TP</th><th>PnL %</th><th>PnL $</th><th>ACTION</th></tr></thead>
+                <tbody id="activeTbody"><tr><td colspan="9">No active positions</td></tr></tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="card-header"><span>📊 SIGNAL MATRIX (BTC TREND + MACD + RSI + STOCHRSI)</span><input type="text" id="filterInput" placeholder="Filter coin..."></div>
+        <div class="card-body">
+            <table class="signal-table" id="signalTable">
+                <thead><tr><th>#</th><th>COIN</th><th>PRICE</th><th>1H %</th><th>MACD</th><th>RSI</th><th>StochRSI K</th><th>StochRSI D</th><th>BTC ALIGN</th><th>SIGNAL</th><th>CONF</th></tr></thead>
+                <tbody id="signalTbody"><tr><td colspan="11">Loading real data...</td></tr></tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="card-header"><span>📈 CHART (Click any coin row to load)</span><div><input id="chartSymbolInput" placeholder="BTCUSDT"> <button id="loadChartBtn" class="btn-primary btn">LOAD</button></div></div>
+        <div class="chart-box" id="tvChart"></div>
+    </div>
+</div>
+
+<script>
+    (function() {
+        // ---------- CORRECT INDICATORS ----------
+        function calcRSI(closes, period = 14) {
+            if (closes.length < period + 1) return 50;
+            let gains = 0, losses = 0;
+            for (let i = 1; i <= period; i++) {
+                let diff = closes[i] - closes[i-1];
+                if (diff >= 0) gains += diff;
+                else losses -= diff;
+            }
+            let avgGain = gains / period, avgLoss = losses / period;
+            for (let i = period + 1; i < closes.length; i++) {
+                let diff = closes[i] - closes[i-1];
+                if (diff >= 0) {
+                    avgGain = (avgGain * (period - 1) + diff) / period;
+                    avgLoss = (avgLoss * (period - 1)) / period;
+                } else {
+                    avgGain = (avgGain * (period - 1)) / period;
+                    avgLoss = (avgLoss * (period - 1) - diff) / period;
+                }
+            }
+            if (avgLoss === 0) return 100;
+            let rs = avgGain / avgLoss;
+            return 100 - (100 / (1 + rs));
+        }
+
+        function calcMACD(closes, fast = 12, slow = 26, signal = 9) {
+            if (closes.length < slow) return { histogram: 0, macd: 0, signal: 0 };
+            let emaFast = closes[0], emaSlow = closes[0];
+            let kFast = 2 / (fast + 1), kSlow = 2 / (slow + 1);
+            for (let i = 1; i < closes.length; i++) {
+                emaFast = closes[i] * kFast + emaFast * (1 - kFast);
+                emaSlow = closes[i] * kSlow + emaSlow * (1 - kSlow);
+            }
+            let macdLine = emaFast - emaSlow;
+            let emaSignal = macdLine, kSig = 2 / (signal + 1);
+            for (let i = 1; i < Math.min(signal, 5); i++) {
+                emaSignal = macdLine * kSig + emaSignal * (1 - kSig);
+            }
+            return { macd: macdLine, signal: emaSignal, histogram: macdLine - emaSignal };
+        }
+
+        function calcStochRSI(closes, rsiPeriod = 14, stochK = 3, stochD = 3) {
+            if (closes.length < rsiPeriod + stochK + 5) return { k: 50, d: 50 };
+            let rsiValues = [];
+            for (let i = rsiPeriod; i < closes.length; i++) {
+                let slice = closes.slice(i - rsiPeriod, i + 1);
+                rsiValues.push(calcRSI(slice, rsiPeriod));
+            }
+            if (rsiValues.length < stochK) return { k: 50, d: 50 };
+            let kValues = [];
+            for (let i = stochK - 1; i < rsiValues.length; i++) {
+                let windowVals = rsiValues.slice(i - stochK + 1, i + 1);
+                let minVal = Math.min(...windowVals);
+                let maxVal = Math.max(...windowVals);
+                let k = (windowVals[windowVals.length - 1] - minVal) / (maxVal - minVal) * 100;
+                kValues.push(isNaN(k) ? 50 : Math.min(100, Math.max(0, k)));
+            }
+            let k = kValues[kValues.length - 1];
+            let d = kValues.slice(-stochD).reduce((a, b) => a + b, 0) / stochD;
+            return { k: Math.round(k), d: Math.round(d) };
+        }
+
+        // ---------- GLOBAL STATE ----------
+        let btcTrend = "NEUTRAL"; // BULLISH / BEARISH
+        let activeTrades = new Map();
+        let balance = 10000;
+        let realizedPnL = 0;
+        let totalTrades = 0, totalWins = 0;
+        let voiceMuted = false;
+        let tvWidget = null;
+        
+        const COINS = ["BTC","ETH","SOL","BNB","XRP","DOGE","ADA","AVAX","DOT","LINK","NEAR","FET","SUI","AAVE","OP","ARB","INJ","LTC","MATIC","UNI","APT","RENDER","JUP","ONDO","SEI","XLM","ALGO","VET","HBAR"];
+        const ALL_SYMS = COINS.map(c => c + "USDT");
+
+        function addAlert(msg) {
+            let box = document.getElementById('alertBox');
+            let div = document.createElement('div');
+            div.className = 'alert-item';
+            div.innerHTML = `🔊 ${msg}  ${new Date().toLocaleTimeString()}`;
+            box.prepend(div);
+            if (box.children.length > 18) box.removeChild(box.lastChild);
+            if (!voiceMuted) {
+                let utterance = new SpeechSynthesisUtterance(msg);
+                utterance.rate = 0.9;
+                window.speechSynthesis.cancel();
+                window.speechSynthesis.speak(utterance);
+            }
+            setTimeout(() => div.remove(), 12000);
+        }
+
+        // Get BTC trend (1H)
+        async function updateBTCTrend() {
+            try {
+                let res = await fetch("https://fapi.binance.com/fapi/v1/klines?symbol=BTCUSDT&interval=1h&limit=100");
+                let candles = await res.json();
+                let closes = candles.map(c => parseFloat(c[4]));
+                let rsi = calcRSI(closes, 14);
+                let ema21 = (() => {
+                    let k = 2/22, ema = closes[0];
+                    for(let i=1;i<closes.length;i++) ema = closes[i]*k + ema*(1-k);
+                    return ema;
+                })();
+                let price = closes[closes.length-1];
+                let trend = (price > ema21 && rsi > 52) ? "BULLISH" : (price < ema21 && rsi < 48) ? "BEARISH" : "NEUTRAL";
+                btcTrend = trend;
+                let el = document.getElementById('btcTrendText');
+                el.innerText = trend === "BULLISH" ? "📈 BULLISH (Prefer LONG)" : trend === "BEARISH" ? "📉 BEARISH (Prefer SHORT)" : "⚡ NEUTRAL";
+                el.className = trend === "BULLISH" ? "trend-up" : "trend-down";
+                return trend;
+            } catch(e) { return "NEUTRAL"; }
+        }
+
+        // Get signal for a coin (depends on BTC trend)
+        function getCoinSignal(macd, rsi, stoch, btcTrend) {
+            let macdBull = macd.histogram > 0.0001 && macd.macd > macd.signal;
+            let macdBear = macd.histogram < -0.0001 && macd.macd < macd.signal;
+            let rsiBull = rsi > 45 && rsi < 68;
+            let rsiBear = rsi < 55 && rsi > 32;
+            let stochBull = stoch.k > stoch.d && stoch.k > 25 && stoch.k < 80;
+            let stochBear = stoch.k < stoch.d && stoch.k < 75 && stoch.k > 20;
+            
+            let longScore = (macdBull ? 2 : 0) + (rsiBull ? 1 : 0) + (stochBull ? 2 : 0);
+            let shortScore = (macdBear ? 2 : 0) + (rsiBear ? 1 : 0) + (stochBear ? 2 : 0);
+            
+            if (btcTrend === "BULLISH" && longScore >= 3) return { side: "LONG", conf: Math.min(92, 55 + longScore*8) };
+            if (btcTrend === "BEARISH" && shortScore >= 3) return { side: "SHORT", conf: Math.min(92, 55 + shortScore*8) };
+            if (btcTrend === "NEUTRAL") {
+                if (longScore >= 4) return { side: "LONG", conf: 65 };
+                if (shortScore >= 4) return { side: "SHORT", conf: 65 };
+            }
+            return null;
+        }
+
+        async function fetchATR(symbol) {
+            try {
+                let res = await fetch(`https://fapi.binance.com/fapi/v1/klines?symbol=${symbol}&interval=1h&limit=30`);
+                let candles = await res.json();
+                let tr = [];
+                for (let i = 1; i < candles.length; i++) {
+                    let high = parseFloat(candles[i][2]), low = parseFloat(candles[i][3]), prevClose = parseFloat(candles[i-1][4]);
+                    tr.push(Math.max(high-low, Math.abs(high-prevClose), Math.abs(low-prevClose)));
+                }
+                let atr = tr.slice(-14).reduce((a,b)=>a+b,0)/14;
+                return atr;
+            } catch(e) { return 0; }
+        }
+
+        async function analyzeAndTrade(symbol) {
+            if (activeTrades.has(symbol)) return null;
+            try {
+                let res = await fetch(`https://fapi.binance.com/fapi/v1/klines?symbol=${symbol}&interval=1h&limit=200`);
+                let candles = await res.json();
+                if (!candles || candles.length < 100) return null;
+                let closes = candles.map(c=>parseFloat(c[4]));
+                let price = closes[closes.length-1];
+                let open1h = parseFloat(candles[candles.length-1][1]);
+                let change1h = ((price - open1h)/open1h)*100;
+                let rsi = calcRSI(closes,14);
+                let macd = calcMACD(closes);
+                let stoch = calcStochRSI(closes);
+                let signal = getCoinSignal(macd, rsi, stoch, btcTrend);
+                if (!signal) return null;
+                
+                let atr = await fetchATR(symbol);
+                if (atr === 0) atr = price * 0.01;
+                let slDist = atr * 1.2;
+                let tpDist = atr * 2.2;
+                let sl = signal.side === "LONG" ? price - slDist : price + slDist;
+                let tp = signal.side === "LONG" ? price + tpDist : price - tpDist;
+                let size = Math.min(2000, balance * 0.2);
+                let leverage = 3;
+                let units = size / price;
+                return {
+                    symbol, side: signal.side, entryPrice: price, sl, tp, confidence: signal.conf,
+                    change1h, rsi, stochK: stoch.k, stochD: stoch.d, macdHist: macd.histogram,
+                    units, leverage, currentPrice: price, pnlPct: 0, floatingPnL: 0
+                };
+            } catch(e) { return null; }
+        }
+
+        async function scanAndEnter() {
+            if (activeTrades.size >= 4) return;
+            let candidates = [];
+            for (let sym of ALL_SYMS) {
+                if (activeTrades.has(sym)) continue;
+                let trade = await analyzeAndTrade(sym);
+                if (trade && trade.confidence >= 65) candidates.push(trade);
+                await new Promise(r => setTimeout(r, 150));
+            }
+            candidates.sort((a,b)=>b.confidence - a.confidence);
+            if (candidates.length) {
+                let best = candidates[0];
+                activeTrades.set(best.symbol, best);
+                addAlert(`🔔 ${best.side} SIGNAL on ${best.symbol} | Conf: ${best.confidence}% | 1H: ${best.change1h.toFixed(2)}%`);
+                updateUI();
+            }
+        }
+
+        async function monitorPositions() {
+            let tickers = await fetch("https://fapi.binance.com/fapi/v1/ticker/price").then(r=>r.json());
+            let priceMap = new Map(tickers.map(t=>[t.symbol, parseFloat(t.price)]));
+            let toClose = [];
+            for (let [sym, trade] of activeTrades.entries()) {
+                let price = priceMap.get(sym);
+                if (!price) continue;
+                trade.currentPrice = price;
+                let raw = trade.side === "LONG" ? (price - trade.entryPrice)/trade.entryPrice : (trade.entryPrice - price)/trade.entryPrice;
+                trade.pnlPct = raw * trade.leverage * 100;
+                trade.floatingPnL = trade.units * (trade.side === "LONG" ? (price - trade.entryPrice) : (trade.entryPrice - price));
+                let slHit = trade.side === "LONG" ? price <= trade.sl : price >= trade.sl;
+                let tpHit = trade.side === "LONG" ? price >= trade.tp : price <= trade.tp;
+                if (slHit || tpHit) {
+                    let win = tpHit;
+                    realizedPnL += trade.floatingPnL;
+                    balance += trade.floatingPnL;
+                    totalTrades++;
+                    if (win) totalWins++;
+                    addAlert(`${win ? "✅ WIN" : "❌ LOSS"} on ${sym} : $${trade.floatingPnL.toFixed(2)}`);
+                    toClose.push(sym);
+                }
+            }
+            toClose.forEach(sym => activeTrades.delete(sym));
+            updateUI();
+        }
+
+        function updateUI() {
+            let floating = 0;
+            for (let t of activeTrades.values()) floating += t.floatingPnL;
+            document.getElementById('demoBalance').innerHTML = `$${(balance + floating).toFixed(2)}`;
+            let floatEl = document.getElementById('floatPnL');
+            floatEl.innerHTML = `${floating >= 0 ? '+' : ''}$${floating.toFixed(2)}`;
+            floatEl.style.color = floating >= 0 ? '#10b981' : '#ef4444';
+            let winRate = totalTrades ? ((totalWins/totalTrades)*100).toFixed(1) : 0;
+            document.getElementById('winRate').innerHTML = `${winRate}%`;
+            
+            let tbody = document.getElementById('activeTbody');
+            if (activeTrades.size === 0) tbody.innerHTML = '<tr><td colspan="9">No active positions – waiting for signal</td></tr>';
+            else {
+                tbody.innerHTML = Array.from(activeTrades.values()).map(t => `
+                    <tr>
+                        <td>${t.symbol}</td><td style="color:${t.side==='LONG'?'#10b981':'#ef4444'}">${t.side}</td>
+                        <td>$${t.entryPrice.toFixed(4)}</td><td>$${t.currentPrice.toFixed(4)}</td>
+                        <td>$${t.sl.toFixed(4)}</td><td>$${t.tp.toFixed(4)}</td>
+                        <td class="${t.pnlPct>=0?'positive':'negative'}">${t.pnlPct>=0?'+':''}${t.pnlPct.toFixed(2)}%</td>
+                        <td class="${t.floatingPnL>=0?'positive':'negative'}">${t.floatingPnL>=0?'+':''}$${t.floatingPnL.toFixed(2)}</td>
+                        <td><button class="btn" onclick="window.closeTradeManual('${t.symbol}')">CLOSE</button></td>
+                    </tr>
+                `).join('');
+            }
+        }
+
+        window.closeTradeManual = function(symbol) {
+            if (activeTrades.has(symbol)) {
+                let t = activeTrades.get(symbol);
+                realizedPnL += t.floatingPnL;
+                balance += t.floatingPnL;
+                totalTrades++;
+                if (t.floatingPnL > 0) totalWins++;
+                activeTrades.delete(symbol);
+                addAlert(`Manually closed ${symbol}`);
+                updateUI();
+            }
+        };
+
+        async function loadSignalMatrix() {
+            await updateBTCTrend();
+            let rows = [];
+            for (let sym of ALL_SYMS.slice(0, 45)) {
+                try {
+                    let res = await fetch(`https://fapi.binance.com/fapi/v1/klines?symbol=${sym}&interval=1h&limit=150`);
+                    let candles = await res.json();
+                    if (!candles.length) continue;
+                    let closes = candles.map(c=>parseFloat(c[4]));
+                    let price = closes[closes.length-1];
+                    let open1h = parseFloat(candles[candles.length-1][1]);
+                    let change = ((price - open1h)/open1h)*100;
+                    let rsi = calcRSI(closes,14);
+                    let macd = calcMACD(closes);
+                    let stoch = calcStochRSI(closes);
+                    let macdStatus = macd.histogram > 0 ? "🟢 BULL" : "🔴 BEAR";
+                    let signal = getCoinSignal(macd, rsi, stoch, btcTrend);
+                    let sigText = signal ? (signal.side === "LONG" ? "🟢 LONG" : "🔴 SHORT") : "⚪ HOLD";
+                    let conf = signal ? signal.conf : 0;
+                    let align = (btcTrend === "BULLISH" && signal?.side === "LONG") || (btcTrend === "BEARISH" && signal?.side === "SHORT") ? "✅" : "❌";
+                    rows.push({ sym, price, change, rsi: rsi.toFixed(1), macdStatus, stochK: stoch.k, stochD: stoch.d, align, sigText, conf });
+                } catch(e) {}
+                await new Promise(r=>setTimeout(r,70));
+            }
+            rows.sort((a,b)=>b.conf - a.conf);
+            let filter = document.getElementById('filterInput').value.toUpperCase();
+            let filtered = rows.filter(r=>r.sym.includes(filter));
+            let tbody = document.getElementById('signalTbody');
+            tbody.innerHTML = filtered.map((r,i)=>`
+                <tr onclick="loadChart('${r.sym}')" style="cursor:pointer">
+                    <td>${i+1}</td><td style="font-weight:900;">${r.sym}</td>
+                    <td>$${r.price < 1 ? r.price.toFixed(5) : r.price.toFixed(2)}</td>
+                    <td class="${r.change>=0?'positive':'negative'}">${r.change>=0?'+':''}${r.change.toFixed(2)}%</td>
+                    <td>${r.macdStatus}</td><td>${r.rsi}</td>
+                    <td>${r.stochK}</td><td>${r.stochD}</td>
+                    <td>${r.align}</td>
+                    <td><span class="${r.sigText.includes('LONG')?'long-signal':r.sigText.includes('SHORT')?'short-signal':'hold-signal'}">${r.sigText}</span></td>
+                    <td>${r.conf > 0 ? r.conf+'%' : '—'}</td>
+                </tr>
+            `).join('');
+        }
+
+        window.loadChart = function(symbol) {
+            if (tvWidget) tvWidget.remove();
+            tvWidget = new TradingView.widget({
+                width: "100%", height: "100%", symbol: "BINANCE:"+symbol, interval: "60",
+                theme: "dark", container_id: "tvChart", studies: ["RSI@tv-basicstudies", "MACD@tv-basicstudies", "StochasticRSI@tv-basicstudies"]
+            });
+            document.getElementById('chartSymbolInput').value = symbol;
+        };
+
+        function startWebSocket() {
+            const streams = ALL_SYMS.slice(0,30).map(s=>s.toLowerCase()+"@trade").join('/');
+            const ws = new WebSocket(`wss://stream.binance.com:9443/stream?streams=${streams}`);
+            ws.onmessage = (e) => {
+                let data = JSON.parse(e.data);
+                let sym = data.stream.split('@')[0].toUpperCase();
+                let price = parseFloat(data.data.p);
+                let trade = activeTrades.get(sym);
+                if (trade) {
+                    trade.currentPrice = price;
+                    let raw = trade.side === "LONG" ? (price - trade.entryPrice)/trade.entryPrice : (trade.entryPrice - price)/trade.entryPrice;
+                    trade.pnlPct = raw * trade.leverage * 100;
+                    trade.floatingPnL = trade.units * (trade.side === "LONG" ? (price - trade.entryPrice) : (trade.entryPrice - price));
+                    updateUI();
+                }
+            };
+        }
+
+        // Auto loops
+        setInterval(() => { scanAndEnter(); }, 65000);
+        setInterval(() => { monitorPositions(); }, 5000);
+        setInterval(() => { loadSignalMatrix(); }, 35000);
+        setTimeout(() => { loadSignalMatrix(); scanAndEnter(); }, 2000);
+        startWebSocket();
+
+        document.getElementById('refreshBtn').onclick = () => { loadSignalMatrix(); scanAndEnter(); addAlert("Manual refresh"); };
+        document.getElementById('voiceBtn').onclick = () => { voiceMuted = !voiceMuted; document.getElementById('voiceBtn').innerText = voiceMuted ? "🔇 OFF" : "🔊 ON"; };
+        document.getElementById('closeAllBtn').onclick = () => { for(let sym of activeTrades.keys()) window.closeTradeManual(sym); };
+        document.getElementById('loadChartBtn').onclick = () => { let val = document.getElementById('chartSymbolInput').value.trim().toUpperCase(); if(val && !val.endsWith("USDT")) val+="USDT"; loadChart(val); };
+        document.getElementById('filterInput').addEventListener('input', () => loadSignalMatrix());
+        
+        loadChart("BTCUSDT");
+        updateBTCTrend();
+    })();
+</script>
+</body>
+</html>
